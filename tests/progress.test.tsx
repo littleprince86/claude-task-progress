@@ -165,7 +165,7 @@ test('the end-of-turn report may come before the turn ends', async ($, on) => {
   await ui.unmount()
 })
 
-test('the band shows the tightest usage window, with the detail on hover', async ($, on) => {
+test('usage waits for the task to end; the band shows sessions on hover', async ($, on) => {
   const state = engine(on)
   const resets = new Date(1_000_000 + 2 * 3_600_000).toISOString()
   const files: Record<string, string> = {
@@ -202,12 +202,15 @@ test('the band shows the tightest usage window, with the detail on hover', async
 
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ type: 'Text', text: /^week 74%$/ }))?.text).toBe('week 74%')
-    expect((await ui.find({ type: 'Text', text: /5-hour/ }))?.text).toContain('resets in 2h 00m')
+    expect(await ui.find({ type: 'Text', text: /74%/ })).toBeUndefined()
     const sessions = (await ui.find({ type: 'Text', text: /Sessions/ }))?.text
     expect(sessions).toContain('2 working · 1 idle')
     expect(sessions).toContain('this one, Docs site')
     await ui.unmount()
   }
-  expect(state.status).toContain('· week 74%')
+  expect(state.status).not.toContain('74%')
+
+  await $.turn.complete({ turnId: 't1', reason: 'answer', ...ENDED })
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
+  expect(state.status).toBe('✅ Done · 0s · 0 tool calls · week 74%')
 })

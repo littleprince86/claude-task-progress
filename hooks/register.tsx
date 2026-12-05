@@ -139,12 +139,12 @@ export function statusLine(p: Progress, at: number): string | undefined {
 
 // ── Usage and sessions ────────────────────────────────────────────────────
 
-function limitName(kind: string, isShort = false): string {
-  if (kind === 'five_hour') return isShort ? '5h' : '5-hour'
-  if (kind === 'seven_day') return isShort ? 'week' : 'Weekly'
-  if (kind === 'seven_day_opus') return isShort ? 'week Opus' : 'Weekly (Opus)'
-  if (kind === 'seven_day_sonnet') return isShort ? 'week Sonnet' : 'Weekly (Sonnet)'
-  if (kind === 'spend_limit') return 'Spend'
+function limitName(kind: string): string {
+  if (kind === 'five_hour') return '5h'
+  if (kind === 'seven_day') return 'week'
+  if (kind === 'seven_day_opus') return 'week Opus'
+  if (kind === 'seven_day_sonnet') return 'week Sonnet'
+  if (kind === 'spend_limit') return 'spend'
   return kind.replace(/_/g, ' ')
 }
 
@@ -153,22 +153,10 @@ export function tightest(limits: UsageLimit[]): UsageLimit | undefined {
   return [...limits].sort((a, b) => b.percentUsed - a.percentUsed)[0]
 }
 
-export function usageTone(percentUsed: number): 'success' | 'warning' | 'error' {
-  return percentUsed >= 90 ? 'error' : percentUsed >= 70 ? 'warning' : 'success'
-}
-
 /** "week 35%": the tightest window, as the status line and band show it. */
 export function usageChip(limits: UsageLimit[]): string | undefined {
   const top = tightest(limits)
-  return top ? `${limitName(top.kind, true)} ${Math.round(top.percentUsed)}%` : undefined
-}
-
-export function untilText(ms: number): string {
-  const m = Math.max(0, Math.round(ms / 60_000))
-  if (m < 60) return `${m}m`
-  const h = Math.floor(m / 60)
-  if (h < 48) return `${h}h ${String(m % 60).padStart(2, '0')}m`
-  return `${Math.floor(h / 24)}d ${h % 24}h`
+  return top ? `${limitName(top.kind)} ${Math.round(top.percentUsed)}%` : undefined
 }
 
 function limitsFile(home: string): string {
@@ -229,8 +217,11 @@ async function refreshPulse($: EngineInterface): Promise<void> {
 
 async function showStatus($: EngineInterface, at?: number): Promise<void> {
   const when = at ?? (await read($, now))
-  const line = statusLine(await read($, progress), when)
-  const chip = usageChip((await read($, pulse))?.limits ?? [])
+  const p = await read($, progress)
+  const line = statusLine(p, when)
+  // Usage shows only once a task has ended, never while one runs.
+  const isLive = p.phase === 'running' || p.phase === 'background'
+  const chip = isLive ? undefined : usageChip((await read($, pulse))?.limits ?? [])
   $.ui.status(line && chip ? `${line} · ${chip}` : line)
 }
 
@@ -458,7 +449,6 @@ export const register: Register = on => {
 
     const firstJob = p.background[0]
     const usage = await read($, pulse)
-    const top = tightest(usage?.limits ?? [])
     const busy = usage?.sessions.filter(x => x.isBusy) ?? []
     const idle = (usage?.sessions.length ?? 0) - busy.length
 
@@ -469,28 +459,9 @@ export const register: Register = on => {
             {head.mark}
           </Text>
           <Text dimColor> · {facts.join(' · ')}</Text>
-          {top && (
-            <Text>
-              <Text dimColor>{'  │  '}</Text>
-              <Text color={usageTone(top.percentUsed)} bold hover={{ underline: true }}>
-                {usageChip([top])}
-              </Text>
-              <Text dimColor> used</Text>
-            </Text>
-          )}
         </Box>
         {usage && (
           <Box display="none" hover={{ display: 'flex' }} flexDirection="column">
-            {[...usage.limits]
-              .sort((x, y) => y.percentUsed - x.percentUsed)
-              .map(l => (
-                <Text dimColor>
-                  {limitName(l.kind)}{' '}
-                  <Text color={usageTone(l.percentUsed)}>{Math.round(l.percentUsed)}% used</Text>
-                  {l.resetsAt ? ` · resets in ${untilText(Date.parse(l.resetsAt) - at)}` : ''}
-                </Text>
-              ))}
-            {usage.limits.length === 0 && <Text dimColor>Usage: no reading yet</Text>}
             <Text dimColor>
               Sessions: {busy.length} working · {idle} idle
               {busy.length > 0

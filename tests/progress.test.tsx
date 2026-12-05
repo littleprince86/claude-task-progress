@@ -1,4 +1,5 @@
-import { expect, test } from 'claude-code/testing'
+import type { On } from 'claude-code'
+import { expect, mock, test } from 'claude-code/testing'
 
 const BAND = {
   plugin: 'task-progress',
@@ -14,45 +15,148 @@ const BAND = {
   },
 } as const
 
-test('the band says working, then done', async ($, on) => {
-  let clock = 1_000_000
-  on('clock.now', () => ({ value: clock }))
-  const toasts: string[] = []
-  on('clock.every', () => ({ value: undefined }))
+const ENDED = { answer: 'ok', durationMs: 1000, isAborted: false } as const
+
+const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer' as const } })
+
+// Nothing sits beneath the plugin in a test: these hooks stand for the engine.
+function engine(on: On, liveAgents: { description: string }[] = []) {
+  const state = { clock: mock.clock(on, { now: 1_000_000 }), toasts: [] as string[] }
   on('ui.status', () => ({ value: undefined }))
-  on('ui.toast', (_, e) => (toasts.push(String(e.text)), { value: undefined }))
+  on('ui.toast', (_, e) => (state.toasts.push(String(e.text)), { value: undefined }))
+  on('agent.list', () => ({
+    value: liveAgents.map((a, i) => ({ id: `a${i}`, type: 'general-purpose', status: 'running', ...a })) as never,
+  }))
   on('tool.call', () => ({ result: {} }))
-  on('turn.start', () => ({ turnId: 't1' }))
+  on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', () => ({ text: 'ok' }))
+  on('prompt.submit', (_, e) => ({ text: e.text }))
+  on('classic.Stop', () => ({}))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine</Text>
   })
+  return state
+}
 
+const SURFACES = ['terminal', 'desktop'] as const
+
+test('the band says working, then done', async ($, on) => {
+  const state = engine(on)
+
+  await $.prompt.submit(typed('do it'))
   await $.turn.start({ text: 'do it', turnId: 't1' })
   await $.tool.call({ tool: 'Bash', command: 'ls' })
 
-  for (const surface of ['terminal', 'desktop'] as const) {
+  for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect((await ui.find({ type: 'Text', text: /Working/ }))?.text).toContain('Working')
     expect((await ui.find({ type: 'Text', text: /tool call/ }))?.text).toContain('1 tool call')
     await ui.unmount()
   }
 
-  clock += 95_000
-  await $.turn.complete({ turnId: 't1', reason: 'answer', answer: 'ok', durationMs: 1000, isAborted: false })
+  await state.clock.advance(95_000)
+  await $.turn.complete({ turnId: 't1', reason: 'answer', ...ENDED })
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
 
-  for (const surface of ['terminal', 'desktop'] as const) {
+  for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect((await ui.find({ type: 'Text', text: /Done/ }))?.text).toContain('Done')
     expect((await ui.find({ type: 'Text', text: /1m 35s/ }))?.text).toContain('1m 35s')
     await ui.unmount()
   }
-  expect(toasts[0]).toContain('Task done in 1m 35s')
+  expect(state.toasts).toEqual(['✅ Task done in 1m 35s'])
 
   // Dismiss hides the band until the next task starts.
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
   await ui.press({ key: 'dismiss' })
   expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
+  await ui.unmount()
+})
+
+test('a reply that leaves background work running is not done', async ($, on) => {
+  const state = engine(on)
+
+  await $.prompt.submit(typed('build it'))
+  await $.turn.start({ text: 'build it', turnId: 't1' })
+  await $.tool.call({ tool: 'Bash', command: 'ls' })
+  await state.clock.advance(60_000)
+
+  // The reply ends, but a builder subagent is still running.
+  await $.turn.complete({ turnId: 't1', reason: 'answer', ...ENDED })
+  await $.classic.Stop({
+    stop_hook_active: false,
+    background_tasks: [
+      { id: 'a1', type: 'subagent', status: 'running', description: 'Add Learn pages to reasoning lessons' },
+    ],
+  })
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect(await ui.find({ type: 'Text', text: /Done/ })).toBeUndefined()
+    expect((await ui.find({ type: 'Text', text: /background/ }))?.text).toContain('Still working in the background')
+    expect((await ui.find({ type: 'Text', text: /Waiting on/ }))?.text).toContain('Add Learn pages')
+    expect(await ui.find({ type: 'Button', key: 'dismiss' })).toBeUndefined()
+    await ui.unmount()
+  }
+  expect(state.toasts).toEqual([])
+
+  // The builder reports back: its notification continues the same task.
+  await state.clock.advance(120_000)
+  await $.prompt.submit({ text: '<task-notification>', wait: false, origin: { kind: 'task-notification' } })
+  await $.turn.start({ text: '', turnId: 't2' })
+  await $.tool.call({ tool: 'Bash', command: 'npm run build' })
+  await state.clock.advance(30_000)
+  await $.turn.complete({ turnId: 't2', reason: 'answer', ...ENDED })
+  await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ type: 'Text', text: /Done/ }))?.text).toContain('Done')
+    // One clock for the whole task: 60 s + 120 s + 30 s.
+    expect((await ui.find({ type: 'Text', text: /3m 30s/ }))?.text).toContain('2 tool calls')
+    await ui.unmount()
+  }
+  expect(state.toasts).toEqual(['✅ Task done in 3m 30s'])
+})
+
+test('an interrupted turn says stopped at once', async ($, on) => {
+  engine(on)
+
+  await $.prompt.submit(typed('go'))
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete({ turnId: 't1', reason: 'aborted', ...ENDED, isAborted: true })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Stopped/ }))?.text).toContain('Stopped')
+  await ui.unmount()
+})
+
+test('with no end-of-turn report, running subagents still count', async ($, on) => {
+  const state = engine(on, [{ description: 'Builder for the reasoning lessons' }])
+
+  await $.prompt.submit(typed('go'))
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.turn.complete({ turnId: 't1', reason: 'answer', ...ENDED })
+  await state.clock.advance(2_000)
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Waiting on/ }))?.text).toContain('Builder for the reasoning lessons')
+  await ui.unmount()
+})
+
+test('the end-of-turn report may come before the turn ends', async ($, on) => {
+  engine(on)
+
+  await $.prompt.submit(typed('go'))
+  await $.turn.start({ text: 'go', turnId: 't1' })
+  await $.classic.Stop({
+    stop_hook_active: false,
+    background_tasks: [{ id: 'b1', type: 'shell', status: 'running', description: '', command: 'npm run dev' }],
+  })
+  await $.turn.complete({ turnId: 't1', reason: 'answer', ...ENDED })
+
+  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  expect((await ui.find({ type: 'Text', text: /Waiting on/ }))?.text).toContain('npm run dev')
   await ui.unmount()
 })

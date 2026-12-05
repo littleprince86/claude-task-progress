@@ -12,6 +12,7 @@ A small band sits just above the prompt box:
 - **Tool calls** made so far, and the tool running right now.
 - **Subagents** that are still running, if any.
 - **Plan steps**: when Claude keeps a task list, a second line shows `Steps 2/3  ● ◐ ○` and the step in progress.
+- **Background work counts**: when Claude's reply ends but something it started is still running (a background subagent, a background shell, a monitor), the band says `◐ Still working in the background · 1 subagent` with what it is waiting on, and only turns to `✓ Done` once that work has finished too. Its report-back continues the same task: one clock, one count.
 - **How it ended**: `✓ Done`, `■ Stopped` (you interrupted it) or `✕ Ended with an error`.
 - **A toast** ("✅ Task done in 2m 04s") when a task that took 30 seconds or more finishes, so you notice even if you looked away.
 - A **Dismiss** button hides the band until the next task starts.
@@ -55,9 +56,13 @@ claude plugin update task-progress@claude-task-progress
 
 A Claude Code version that supports mods (hooks modules in plugins). This was built and tested on Claude Code 2.1.330.
 
+## Limits
+
+The band sees the work of its own session. A separate Claude session that this one started (in the desktop app, a "side session") is not this session's background work, so it does not keep the band on "still working"; check that session's own row.
+
 ## How it works
 
-The mod is one hooks module, [`hooks/register.tsx`](hooks/register.tsx). It listens for a turn starting and ending, for each tool call, and for the plan tool (`TodoWrite` in the terminal, the task list in the desktop app), keeps a small progress record, and draws the band above the prompt. The test in [`tests/`](tests) runs with `claude plugin test .`.
+The mod is one hooks module, [`hooks/register.tsx`](hooks/register.tsx). It listens for a turn starting and ending, for each tool call, for Claude Code's end-of-turn report of background work still in flight, and for the plan tool (`TodoWrite` in the terminal, the task list in the desktop app), keeps a small progress record, and draws the band above the prompt. The test in [`tests/`](tests) runs with `claude plugin test .`.
 
 ## License
 

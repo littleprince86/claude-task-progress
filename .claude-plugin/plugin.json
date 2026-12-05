@@ -1,6 +1,6 @@
 {
   "name": "task-progress",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "A band above the prompt showing whether Claude is still working or done, with elapsed time, tool calls and plan steps",
   "author": { "name": "littleprince86", "url": "https://github.com/littleprince86" },
   "homepage": "https://github.com/littleprince86/claude-task-progress",

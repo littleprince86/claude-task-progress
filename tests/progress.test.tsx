@@ -46,12 +46,20 @@ test('the band says working, then done', async ($, on) => {
 
   await $.prompt.submit(typed('do it'))
   await $.turn.start({ text: 'do it', turnId: 't1' })
+  await $.tool.call({
+    tool: 'mcp__ccd_turn__update_plan',
+    items: [
+      { content: 'Look around', status: 'completed' },
+      { content: 'Make the change', status: 'in_progress' },
+    ],
+  })
   await $.tool.call({ tool: 'Bash', command: 'ls' })
 
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect((await ui.find({ type: 'Text', text: /Working/ }))?.text).toContain('Working')
-    expect((await ui.find({ type: 'Text', text: /tool call/ }))?.text).toContain('1 tool call')
+    expect((await ui.find({ type: 'Text', text: /tool call/ }))?.text).toContain('2 tool calls')
+    expect((await ui.find({ type: 'Text', text: /Steps/ }))?.text).toContain('Steps 1/2')
     await ui.unmount()
   }
 
@@ -63,15 +71,12 @@ test('the band says working, then done', async ($, on) => {
     const ui = await $.ui.mount({ ...BAND, surface })
     expect((await ui.find({ type: 'Text', text: /Done/ }))?.text).toContain('Done')
     expect((await ui.find({ type: 'Text', text: /1m 35s/ }))?.text).toContain('1m 35s')
+    // Once done: the result line alone, no button and no Steps line.
+    expect(await ui.find({ type: 'Button' })).toBeUndefined()
+    expect(await ui.find({ type: 'Text', text: /Steps/ })).toBeUndefined()
     await ui.unmount()
   }
   expect(state.toasts).toEqual(['✅ Task done in 1m 35s'])
-
-  // Dismiss hides the band until the next task starts.
-  const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  await ui.press({ key: 'dismiss' })
-  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
-  await ui.unmount()
 })
 
 test('a reply that leaves background work running is not done', async ($, on) => {
@@ -96,7 +101,6 @@ test('a reply that leaves background work running is not done', async ($, on) =>
     expect(await ui.find({ type: 'Text', text: /Done/ })).toBeUndefined()
     expect((await ui.find({ type: 'Text', text: /background/ }))?.text).toContain('Still working in the background')
     expect((await ui.find({ type: 'Text', text: /Waiting on/ }))?.text).toContain('Add Learn pages')
-    expect(await ui.find({ type: 'Button', key: 'dismiss' })).toBeUndefined()
     await ui.unmount()
   }
   expect(state.toasts).toEqual([])

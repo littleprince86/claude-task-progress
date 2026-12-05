@@ -311,7 +311,7 @@ export const register: Register = on => {
     if (e.props.hasSurvey || p.phase === 'idle') return next(e)
 
     const at = await read($, now)
-    const { Box, Button, Text } = $.ui.resolve(e)
+    const { Box, Text } = $.ui.resolve(e)
     const isLive = p.phase === 'running' || p.phase === 'background'
     const elapsed = formatElapsed((isLive ? Math.max(at, p.startedAt) : p.endedAt) - p.startedAt)
     const done = p.steps.filter(s => s.status === 'completed').length
@@ -345,14 +345,7 @@ export const register: Register = on => {
           <Text bold color={head.color}>
             {head.mark}
           </Text>
-          <Text dimColor> · {facts.join(' · ')} </Text>
-          {!isLive && (
-            <Button
-              key="dismiss"
-              label="Dismiss"
-              onPress={() => update($, progress, old => ({ ...old, phase: 'idle' as Phase }))}
-            />
-          )}
+          <Text dimColor> · {facts.join(' · ')}</Text>
         </Box>
         {p.phase === 'background' && firstJob && (
           <Text dimColor>
@@ -360,12 +353,13 @@ export const register: Register = on => {
             {p.background.length > 1 ? ` (+${p.background.length - 1} more)` : ''}
           </Text>
         )}
-        {p.steps.length > 0 && (
+        {/* Once the task has ended, the result line alone stays. */}
+        {isLive && p.steps.length > 0 && (
           <Text dimColor>
             Steps {done}/{p.steps.length}
             {'  '}
             {p.steps.map(s => (s.status === 'completed' ? '●' : s.status === 'in_progress' ? '◐' : '○')).join(' ')}
-            {active && isLive ? `  ${active.content}` : ''}
+            {active ? `  ${active.content}` : ''}
           </Text>
         )}
       </Box>

@@ -164,3 +164,50 @@ test('the end-of-turn report may come before the turn ends', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /Waiting on/ }))?.text).toContain('npm run dev')
   await ui.unmount()
 })
+
+test('the band shows the tightest usage window, with the detail on hover', async ($, on) => {
+  const state = engine(on)
+  const resets = new Date(1_000_000 + 2 * 3_600_000).toISOString()
+  const files: Record<string, string> = {
+    '/h/.claude/task-progress/usage.json': JSON.stringify({
+      at: 1_000_000,
+      limits: [
+        { kind: 'five_hour', percentUsed: 12, resetsAt: resets },
+        { kind: 'seven_day', percentUsed: 74 },
+      ],
+    }),
+    '/h/.claude/sessions/1.json': JSON.stringify({ pid: 1, sessionId: 'me', name: 'This one', status: 'busy' }),
+    '/h/.claude/sessions/2.json': JSON.stringify({ pid: 2, sessionId: 'x', name: 'Docs site', status: 'busy' }),
+    '/h/.claude/sessions/3.json': JSON.stringify({ pid: 3, sessionId: 'y', name: 'Build tool', status: 'idle' }),
+    // A session that crashed and left its file behind.
+    '/h/.claude/sessions/4.json': JSON.stringify({ pid: 4, sessionId: 'z', name: 'Gone', status: 'busy' }),
+  }
+  mock.env(on, { HOME: '/h' })
+  on('session.id', () => ({ value: 'me' }))
+  on('fs.list', () => ({
+    value: ['1.json', '2.json', '3.json', '4.json'].map(name => ({ name, kind: 'file', size: 1, mtimeMs: 0, isLink: false })) as never,
+  }))
+  on('fs.read', (_, e) => {
+    const text = files[e.path]
+    if (text === undefined) throw new Error('ENOENT')
+    return { value: text }
+  })
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '1\n2\n3\n', stderr: '' } as never }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }) as never)
+
+  await $.session.start({ cwd: '/h', surface: null, isInteractive: true } as never)
+  await $.prompt.submit(typed('do it'))
+  await $.turn.start({ text: 'do it', turnId: 't1' })
+  await state.clock.settle()
+
+  for (const surface of SURFACES) {
+    const ui = await $.ui.mount({ ...BAND, surface })
+    expect((await ui.find({ type: 'Text', text: /^week 74%$/ }))?.text).toBe('week 74%')
+    expect((await ui.find({ type: 'Text', text: /5-hour/ }))?.text).toContain('resets in 2h 00m')
+    const sessions = (await ui.find({ type: 'Text', text: /Sessions/ }))?.text
+    expect(sessions).toContain('2 working · 1 idle')
+    expect(sessions).toContain('this one, Docs site')
+    await ui.unmount()
+  }
+  expect(state.status).toContain('· week 74%')
+})

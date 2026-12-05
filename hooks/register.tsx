@@ -1,7 +1,7 @@
 import { atom, read, update } from 'claude-code'
 import type { EngineInterface, Register } from 'claude-code'
 
-import type { BackgroundItem, Phase, Progress, Step } from '../types'
+import type { BackgroundItem, LiveSession, Phase, Progress, Pulse, Step, UsageLimit } from '../types'
 
 // Change the tag when Progress's fields change: a value an earlier version
 // stored outlives a reload, and the tag declines it.
@@ -20,6 +20,9 @@ const progress = atom({ plugin: 'task-progress', key: 'progress' } as const, EMP
   shape: 'progress-2',
 })
 const now = atom({ plugin: 'task-progress', key: 'now' } as const, 0)
+const pulse = atom({ plugin: 'task-progress', key: 'pulse' } as const, null, { shape: 'pulse-1' })
+// How often usage and the machine's sessions are re-read.
+const PULSE_MS = 15_000
 
 const PLAN_TOOL = 'mcp__ccd_turn__update_plan'
 const WRAP_TOOL = 'mcp__ccd_turn__wrap_up'
@@ -36,6 +39,7 @@ const PERSON_ORIGINS = new Set<string | undefined>(['composer', 'bridge', 'sdk']
 // The module's own bookkeeping; a reload starts it over.
 type Timer = { cancel: () => void } | undefined
 let ticker: Timer
+let pulseTimer: Timer
 let settleTimer: Timer
 let userTyped = false
 let stopSeen = false
@@ -133,10 +137,107 @@ export function statusLine(p: Progress, at: number): string | undefined {
   }
 }
 
+// ── Usage and sessions ────────────────────────────────────────────────────
+
+function limitName(kind: string, isShort = false): string {
+  if (kind === 'five_hour') return isShort ? '5h' : '5-hour'
+  if (kind === 'seven_day') return isShort ? 'week' : 'Weekly'
+  if (kind === 'seven_day_opus') return isShort ? 'week Opus' : 'Weekly (Opus)'
+  if (kind === 'seven_day_sonnet') return isShort ? 'week Sonnet' : 'Weekly (Sonnet)'
+  if (kind === 'spend_limit') return 'Spend'
+  return kind.replace(/_/g, ' ')
+}
+
+/** The window closest to its limit: the one worth a glance. */
+export function tightest(limits: UsageLimit[]): UsageLimit | undefined {
+  return [...limits].sort((a, b) => b.percentUsed - a.percentUsed)[0]
+}
+
+export function usageTone(percentUsed: number): 'success' | 'warning' | 'error' {
+  return percentUsed >= 90 ? 'error' : percentUsed >= 70 ? 'warning' : 'success'
+}
+
+/** "week 35%": the tightest window, as the status line and band show it. */
+export function usageChip(limits: UsageLimit[]): string | undefined {
+  const top = tightest(limits)
+  return top ? `${limitName(top.kind, true)} ${Math.round(top.percentUsed)}%` : undefined
+}
+
+export function untilText(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60_000))
+  if (m < 60) return `${m}m`
+  const h = Math.floor(m / 60)
+  if (h < 48) return `${h}h ${String(m % 60).padStart(2, '0')}m`
+  return `${Math.floor(h / 24)}d ${h % 24}h`
+}
+
+function limitsFile(home: string): string {
+  return `${home}/.claude/task-progress/usage.json`
+}
+
+// Every running Claude Code session keeps <pid>.json in ~/.claude/sessions
+// with its name and whether it is busy.
+async function readSessions($: EngineInterface, home: string): Promise<LiveSession[]> {
+  const dir = `${home}/.claude/sessions`
+  const entries = await $.fs.list(dir).catch(() => [])
+  const myId = await $.session.id()
+  const rows: (LiveSession & { pid: number })[] = []
+  for (const entry of entries) {
+    if (entry.kind !== 'file' || !entry.name.endsWith('.json')) continue
+    try {
+      const d = JSON.parse(await $.fs.read(`${dir}/${entry.name}`))
+      if (typeof d.pid !== 'number') continue
+      const folder = String(d.cwd ?? '').split('/').pop() ?? ''
+      rows.push({ pid: d.pid, name: String(d.name || folder || `pid ${d.pid}`), isBusy: d.status === 'busy', isThis: d.sessionId === myId })
+    } catch {
+      // half-written; the next pass reads it
+    }
+  }
+  if (rows.length === 0) return []
+  // Leave out files a crashed session left behind.
+  const ps = await $.process.run(['ps', '-p', rows.map(r => r.pid).join(','), '-o', 'pid=']).catch(() => null)
+  const alive = ps ? new Set(ps.stdout.split('\n').map(x => Number(x.trim())).filter(Boolean)) : null
+  return rows.filter(r => alive === null || alive.has(r.pid)).map(({ pid: _pid, ...r }) => r)
+}
+
+// Limits are account-wide but a session only learns them from its own
+// replies, so every session shares its newest reading through one file.
+async function readLimits($: EngineInterface, home: string): Promise<{ limits: UsageLimit[]; at: number }> {
+  let shared = { limits: [] as UsageLimit[], at: 0 }
+  try {
+    const d = JSON.parse(await $.fs.read(limitsFile(home)))
+    if (Array.isArray(d.limits)) shared = { limits: d.limits, at: Number(d.at) || 0 }
+  } catch {
+    // no shared reading yet
+  }
+  if (shared.limits.length > 0) return shared
+  const own = await $.session.usage().catch(() => null)
+  return own && own.rateLimits.length > 0 ? { limits: own.rateLimits, at: await $.clock.now() } : shared
+}
+
+async function refreshPulse($: EngineInterface): Promise<void> {
+  try {
+    const home = (await $.env.get('HOME')) ?? ''
+    const [sessions, lim] = await Promise.all([readSessions($, home), readLimits($, home)])
+    const next: Pulse = { limits: lim.limits, limitsAt: lim.at, sessions }
+    await update($, pulse, () => next)
+    await showStatus($)
+  } catch {
+    // display only
+  }
+}
+
+async function showStatus($: EngineInterface, at?: number): Promise<void> {
+  const when = at ?? (await read($, now))
+  const line = statusLine(await read($, progress), when)
+  const chip = usageChip((await read($, pulse))?.limits ?? [])
+  $.ui.status(line && chip ? `${line} · ${chip}` : line)
+}
+
 async function tick($: EngineInterface): Promise<void> {
   const at = await $.clock.now()
   await update($, now, () => at)
-  $.ui.status(statusLine(await read($, progress), at))
+  await showStatus($, at)
 }
 
 function startTicker($: EngineInterface): void {
@@ -185,7 +286,7 @@ async function settle($: EngineInterface): Promise<void> {
     current: null,
   }))
   await update($, now, () => at)
-  $.ui.status(statusLine(p, at))
+  await showStatus($, at)
   if (at - p.startedAt >= TOAST_AFTER_MS) {
     $.ui.toast(`✅ Task done in ${formatElapsed(at - p.startedAt)}`)
   }
@@ -208,9 +309,9 @@ async function endTurn($: EngineInterface, reason: string): Promise<void> {
   stopTicker()
   const at = await $.clock.now()
   const phase: Phase = reason === 'aborted' ? 'stopped' : 'error'
-  const p = await update($, progress, old => ({ ...old, phase, endedAt: at, current: null }))
+  await update($, progress, old => ({ ...old, phase, endedAt: at, current: null }))
   await update($, now, () => at)
-  $.ui.status(statusLine(p, at))
+  await showStatus($, at)
 }
 
 async function startTurn($: EngineInterface): Promise<void> {
@@ -235,6 +336,28 @@ async function startTurn($: EngineInterface): Promise<void> {
 }
 
 export const register: Register = on => {
+  on('session.start', ($, e, next) => {
+    pulseTimer?.cancel()
+    pulseTimer = $.clock.every(PULSE_MS, () => void refreshPulse($))
+    void refreshPulse($)
+    return next(e)
+  })
+
+  // After each reply the engine has fresh limit figures: share them.
+  on('session.measure', async ($, e, next) => {
+    try {
+      if (e.rateLimits.length > 0) {
+        const home = (await $.env.get('HOME')) ?? ''
+        const at = await $.clock.now()
+        await $.fs.write(limitsFile(home), JSON.stringify({ at, limits: e.rateLimits }))
+      }
+    } catch {
+      // display only
+    }
+    void refreshPulse($)
+    return next(e)
+  })
+
   on('prompt.submit', (_$, e, next) => {
     // Only a person's own prompt starts a new task. A background task's
     // notification, a peer session's message or a scheduled wake-up that
@@ -334,15 +457,51 @@ export const register: Register = on => {
     ].filter(Boolean)
 
     const firstJob = p.background[0]
+    const usage = await read($, pulse)
+    const top = tightest(usage?.limits ?? [])
+    const busy = usage?.sessions.filter(x => x.isBusy) ?? []
+    const idle = (usage?.sessions.length ?? 0) - busy.length
 
     return (
-      <Box flexDirection="column">
+      <Box key="task-progress-band" flexDirection="column">
         <Box>
           <Text bold color={head.color}>
             {head.mark}
           </Text>
           <Text dimColor> · {facts.join(' · ')}</Text>
+          {top && (
+            <Text>
+              <Text dimColor>{'  │  '}</Text>
+              <Text color={usageTone(top.percentUsed)} bold hover={{ underline: true }}>
+                {usageChip([top])}
+              </Text>
+              <Text dimColor> used</Text>
+            </Text>
+          )}
         </Box>
+        {usage && (
+          <Box display="none" hover={{ display: 'flex' }} flexDirection="column">
+            {[...usage.limits]
+              .sort((x, y) => y.percentUsed - x.percentUsed)
+              .map(l => (
+                <Text dimColor>
+                  {limitName(l.kind)}{' '}
+                  <Text color={usageTone(l.percentUsed)}>{Math.round(l.percentUsed)}% used</Text>
+                  {l.resetsAt ? ` · resets in ${untilText(Date.parse(l.resetsAt) - at)}` : ''}
+                </Text>
+              ))}
+            {usage.limits.length === 0 && <Text dimColor>Usage: no reading yet</Text>}
+            <Text dimColor>
+              Sessions: {busy.length} working · {idle} idle
+              {busy.length > 0
+                ? `  (${busy
+                    .slice(0, 3)
+                    .map(x => (x.isThis ? 'this one' : x.name.slice(0, 28)))
+                    .join(', ')}${busy.length > 3 ? ', …' : ''})`
+                : ''}
+            </Text>
+          </Box>
+        )}
         {p.phase === 'background' && firstJob && (
           <Text dimColor>
             Waiting on: {firstJob.description.slice(0, 80)}

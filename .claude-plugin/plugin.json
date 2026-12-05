@@ -1,7 +1,7 @@
 {
   "name": "task-progress",
-  "version": "0.5.1",
-  "description": "A band above the prompt showing whether Claude is still working or done, with elapsed time, tool calls, plan steps, and your usage-limit % once a task ends",
+  "version": "0.4.0",
+  "description": "A band above the prompt showing whether Claude is still working or done, with elapsed time, tool calls and plan steps",
   "author": { "name": "littleprince86", "url": "https://github.com/littleprince86" },
   "homepage": "https://github.com/littleprince86/claude-task-progress",
   "repository": "https://github.com/littleprince86/claude-task-progress",

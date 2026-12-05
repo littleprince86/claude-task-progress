@@ -16,8 +16,6 @@ While Claude works, a small band sits just above the prompt box; when it finishe
 - **How it ended**, in the status line: `✅ Done`, `⏹ Stopped` (you interrupted it) or `❌ Ended with an error`.
 - **A toast** ("✅ Task done in 2m 04s") when a task that took 30 seconds or more finishes, so you notice even if you looked away.
 - **Once a task ends**, the band goes away and the status line under the input box keeps the result: `✅ Done · 2m 04s · 14 tool calls`.
-- **Usage %** once a task ends: the status line adds your usage window closest to its limit, e.g. `✅ Done · 2m 04s · 14 tool calls · week 35%`. It is left out while Claude works. Usage is read from Claude's own replies, so it can be a few minutes old, and it is empty when you pay per token instead of on a plan.
-- **Sessions on hover**: hover the band while Claude works to see how many Claude sessions on this computer are working or idle.
 
 It works in the terminal and in the Claude desktop app. It only displays progress: it never blocks, changes or slows down anything Claude does.
 

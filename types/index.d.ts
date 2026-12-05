@@ -22,22 +22,8 @@ export type Progress = {
   wakes: number
 }
 
-/** One usage-limit window: `five_hour`, `seven_day`, ... */
-export type UsageLimit = { kind: string; percentUsed: number; resetsAt?: string }
-
-/** A Claude Code session running on this machine. */
-export type LiveSession = { name: string; isBusy: boolean; isThis: boolean }
-
-/** Account usage and the machine's sessions, refreshed every 15 seconds. */
-export type Pulse = {
-  limits: UsageLimit[]
-  /** When the limits were read (0: never). */
-  limitsAt: number
-  sessions: LiveSession[]
-}
-
 declare module 'claude-code' {
   interface PluginState {
-    'task-progress': { progress: Shaped<Progress>; now: number; pulse: Shaped<Pulse | null> }
+    'task-progress': { progress: Shaped<Progress>; now: number }
   }
 }

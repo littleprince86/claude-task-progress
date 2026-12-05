@@ -2,20 +2,20 @@
 
 A Claude Code mod that shows, at a glance, whether Claude is still working on your task or has finished.
 
-A small band sits just above the prompt box:
+While Claude works, a small band sits just above the prompt box; when it finishes, the band goes away and the result stays in the status line below the box:
 
-| While Claude works | When it finishes |
+| While Claude works (band above the input box) | When it finishes (status line under it) |
 | --- | --- |
-| `◐ Working · 1m 12s · 8 tool calls · now: Bash` | `✓ Done · 2m 04s · 14 tool calls` |
+| `◐ Working · 1m 12s · 8 tool calls · now: Bash` | `✅ Done · 2m 04s · 14 tool calls` |
 
 - **Live timer** that counts up every second while Claude works.
 - **Tool calls** made so far, and the tool running right now.
 - **Subagents** that are still running, if any.
 - **Plan steps**: while Claude works with a task list, a second line shows `Steps 2/3  ● ◐ ○` and the step in progress.
-- **Background work counts**: when Claude's reply ends but something it started is still running (a background subagent, a background shell, a monitor), the band says `◐ Still working in the background · 1 subagent` with what it is waiting on, and only turns to `✓ Done` once that work has finished too. Its report-back continues the same task: one clock, one count.
-- **How it ended**: `✓ Done`, `■ Stopped` (you interrupted it) or `✕ Ended with an error`.
+- **Background work counts**: when Claude's reply ends but something it started is still running (a background subagent, a background shell, a monitor), the band says `◐ Still working in the background · 1 subagent` with what it is waiting on, and only says `✅ Done` once that work has finished too. Its report-back continues the same task: one clock, one count.
+- **How it ended**, in the status line: `✅ Done`, `⏹ Stopped` (you interrupted it) or `❌ Ended with an error`.
 - **A toast** ("✅ Task done in 2m 04s") when a task that took 30 seconds or more finishes, so you notice even if you looked away.
-- **Once a task ends**, the band keeps just the one result line (`✓ Done · 2m 04s · 14 tool calls`) until your next message.
+- **Once a task ends**, the band goes away and the status line under the input box keeps the result: `✅ Done · 2m 04s · 14 tool calls`.
 
 It works in the terminal and in the Claude desktop app. It only displays progress: it never blocks, changes or slows down anything Claude does.
 

@@ -116,17 +116,18 @@ export function statusLine(p: Progress, at: number): string | undefined {
   const elapsed = formatElapsed((isLive ? at : p.endedAt) - p.startedAt)
   const done = p.steps.filter(s => s.status === 'completed').length
   const steps = p.steps.length > 0 ? ` · step ${Math.min(done + 1, p.steps.length)}/${p.steps.length}` : ''
+  const calls = `${p.tools} tool call${p.tools === 1 ? '' : 's'}`
   switch (p.phase) {
     case 'running':
       return `⏳ Working · ${elapsed}${steps}`
     case 'background':
       return `⏳ Still running in the background (${describeBackground(p.background)}) · ${elapsed}`
     case 'done':
-      return `✅ Done · ${elapsed}`
+      return `✅ Done · ${elapsed} · ${calls}${p.wakes > 0 ? ' · wakes again later' : ''}`
     case 'stopped':
-      return `⏹ Stopped · ${elapsed}`
+      return `⏹ Stopped · ${elapsed} · ${calls}`
     case 'error':
-      return `❌ Ended with an error · ${elapsed}`
+      return `❌ Ended with an error · ${elapsed} · ${calls}`
     default:
       return undefined
   }
@@ -308,25 +309,21 @@ export const register: Register = on => {
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const p = await read($, progress)
-    if (e.props.hasSurvey || p.phase === 'idle') return next(e)
+    // The band shows only while work is going on. Once a task has ended, the
+    // status line under the input box carries the result on its own.
+    const isLive = p.phase === 'running' || p.phase === 'background'
+    if (e.props.hasSurvey || !isLive) return next(e)
 
     const at = await read($, now)
     const { Box, Text } = $.ui.resolve(e)
-    const isLive = p.phase === 'running' || p.phase === 'background'
-    const elapsed = formatElapsed((isLive ? Math.max(at, p.startedAt) : p.endedAt) - p.startedAt)
+    const elapsed = formatElapsed(Math.max(at, p.startedAt) - p.startedAt)
     const done = p.steps.filter(s => s.status === 'completed').length
     const active = p.steps.find(s => s.status === 'in_progress')
 
     const head =
       p.phase === 'running'
         ? { mark: '◐ Working', color: 'warning' }
-        : p.phase === 'background'
-          ? { mark: '◐ Still working in the background', color: 'warning' }
-          : p.phase === 'done'
-            ? { mark: '✓ Done', color: 'success' }
-            : p.phase === 'stopped'
-              ? { mark: '■ Stopped', color: 'subtle' }
-              : { mark: '✕ Ended with an error', color: 'error' }
+        : { mark: '◐ Still working in the background', color: 'warning' }
 
     const facts = [
       elapsed,
@@ -334,7 +331,6 @@ export const register: Register = on => {
       p.phase === 'background' ? describeBackground(p.background) : null,
       p.phase === 'running' && p.agents > 0 ? `${p.agents} subagent${p.agents === 1 ? '' : 's'} running` : null,
       p.phase === 'running' && p.current ? `now: ${p.current}` : null,
-      p.phase === 'done' && p.wakes > 0 ? `wakes again later (${p.wakes} scheduled)` : null,
     ].filter(Boolean)
 
     const firstJob = p.background[0]
@@ -353,8 +349,7 @@ export const register: Register = on => {
             {p.background.length > 1 ? ` (+${p.background.length - 1} more)` : ''}
           </Text>
         )}
-        {/* Once the task has ended, the result line alone stays. */}
-        {isLive && p.steps.length > 0 && (
+        {p.steps.length > 0 && (
           <Text dimColor>
             Steps {done}/{p.steps.length}
             {'  '}

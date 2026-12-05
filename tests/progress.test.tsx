@@ -21,8 +21,12 @@ const typed = (text: string) => ({ text, wait: false, origin: { kind: 'composer'
 
 // Nothing sits beneath the plugin in a test: these hooks stand for the engine.
 function engine(on: On, liveAgents: { description: string }[] = []) {
-  const state = { clock: mock.clock(on, { now: 1_000_000 }), toasts: [] as string[] }
-  on('ui.status', () => ({ value: undefined }))
+  const state = {
+    clock: mock.clock(on, { now: 1_000_000 }),
+    toasts: [] as string[],
+    status: undefined as string | undefined,
+  }
+  on('ui.status', (_, e) => ((state.status = e.text), { value: undefined }))
   on('ui.toast', (_, e) => (state.toasts.push(String(e.text)), { value: undefined }))
   on('agent.list', () => ({
     value: liveAgents.map((a, i) => ({ id: `a${i}`, type: 'general-purpose', status: 'running', ...a })) as never,
@@ -67,15 +71,15 @@ test('the band says working, then done', async ($, on) => {
   await $.turn.complete({ turnId: 't1', reason: 'answer', ...ENDED })
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
 
+  // Once done the band above the input box is gone: the status line under it
+  // carries the result alone.
   for (const surface of SURFACES) {
     const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ type: 'Text', text: /Done/ }))?.text).toContain('Done')
-    expect((await ui.find({ type: 'Text', text: /1m 35s/ }))?.text).toContain('1m 35s')
-    // Once done: the result line alone, no button and no Steps line.
+    expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
     expect(await ui.find({ type: 'Button' })).toBeUndefined()
-    expect(await ui.find({ type: 'Text', text: /Steps/ })).toBeUndefined()
     await ui.unmount()
   }
+  expect(state.status).toBe('✅ Done · 1m 35s · 2 tool calls')
   expect(state.toasts).toEqual(['✅ Task done in 1m 35s'])
 })
 
@@ -114,25 +118,21 @@ test('a reply that leaves background work running is not done', async ($, on) =>
   await $.turn.complete({ turnId: 't2', reason: 'answer', ...ENDED })
   await $.classic.Stop({ stop_hook_active: false, background_tasks: [] })
 
-  for (const surface of SURFACES) {
-    const ui = await $.ui.mount({ ...BAND, surface })
-    expect((await ui.find({ type: 'Text', text: /Done/ }))?.text).toContain('Done')
-    // One clock for the whole task: 60 s + 120 s + 30 s.
-    expect((await ui.find({ type: 'Text', text: /3m 30s/ }))?.text).toContain('2 tool calls')
-    await ui.unmount()
-  }
+  // One clock for the whole task: 60 s + 120 s + 30 s.
+  expect(state.status).toBe('✅ Done · 3m 30s · 2 tool calls')
   expect(state.toasts).toEqual(['✅ Task done in 3m 30s'])
 })
 
 test('an interrupted turn says stopped at once', async ($, on) => {
-  engine(on)
+  const state = engine(on)
 
   await $.prompt.submit(typed('go'))
   await $.turn.start({ text: 'go', turnId: 't1' })
   await $.turn.complete({ turnId: 't1', reason: 'aborted', ...ENDED, isAborted: true })
 
+  expect(state.status).toBe('⏹ Stopped · 0s · 0 tool calls')
   const ui = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  expect((await ui.find({ type: 'Text', text: /Stopped/ }))?.text).toContain('Stopped')
+  expect((await ui.find({ type: 'Text' }))?.text).toBe('engine')
   await ui.unmount()
 })
 

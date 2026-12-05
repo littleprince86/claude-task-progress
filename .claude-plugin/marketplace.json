@@ -1,0 +1,12 @@
+{
+  "name": "claude-task-progress",
+  "owner": { "name": "littleprince86", "url": "https://github.com/littleprince86" },
+  "description": "The task-progress mod for Claude Code",
+  "plugins": [
+    {
+      "name": "task-progress",
+      "source": "./",
+      "description": "A band above the prompt showing whether Claude is still working or done, with elapsed time, tool calls and plan steps"
+    }
+  ]
+}
